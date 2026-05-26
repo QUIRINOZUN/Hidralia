@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HIDRALIA • Monitoreo de Presas</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;14..32,500;14..32,700;14..32,800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      color: #e9edf2;
+      padding: 2rem;
+      position: relative;
+      min-height: 100vh;
+    }
+
+    /* IMAGEN DE FONDO - relieve / satélite */
+    body::before {
+      content: "";
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background-image: url('https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?q=80&w=2070&auto=format'); /* textura de montañas / satélite */
+      background-size: cover;
+      background-position: center 30%;
+      background-repeat: no-repeat;
+      filter: brightness(0.3) contrast(1.2) blur(2px);
+      z-index: 0;
+    }
+
+    /* capa de oscurecimiento adicional para legibilidad */
+    body::after {
+      content: "";
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: radial-gradient(circle at 20% 30%, rgba(10, 11, 16, 0.75) 0%, #0a0b10 95%);
+      z-index: 0;
+      pointer-events: none;
+    }
+
+    .container {
+      max-width: 1400px;
+      margin: 0 auto;
+      position: relative;
+      z-index: 2;
+    }
+
+    /* HEADER BRUTALISTA */
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      margin-bottom: 2.5rem;
+      padding-bottom: 1.5rem;
+      border-bottom: 3px solid #2c3f4f;
+      position: relative;
+      backdrop-filter: blur(2px);
+    }
+
+    h1 {
+      font-weight: 800;
+      font-size: 2rem;
+      letter-spacing: -0.02em;
+      background: linear-gradient(135deg, #e2f1f0 0%, #88c0b0 100%);
+      background-clip: text;
+      -webkit-background-clip: text;
+      color: transparent;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    h1 i {
+      color: #2dd4bf;
+      background: none;
+      -webkit-background-clip: unset;
+      background-clip: unset;
+    }
+
+    .badge-monitor {
+      font-family: 'JetBrains Mono', monospace;
+      background: #11131ee6;
+      backdrop-filter: blur(4px);
+      padding: 0.5rem 1rem;
+      border-left: 4px solid #2dd4bf;
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: #8ba3b5;
+      letter-spacing: 0.5px;
+    }
+
+    /* SISTEMA DE GRILLA — TECTÓNICA */
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 24px;
+    }
+
+    .card {
+      background: #11131ee6;
+      backdrop-filter: blur(8px);
+      border: 1px solid #2a3348;
+      border-radius: 0px;
+      padding: 1.5rem;
+      transition: all 0.2s ease;
+      box-shadow: 8px 8px 0px rgba(0, 0, 0, 0.25);
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* borde de acento lateral — carácter mineral */
+    .card::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 4px;
+      height: 100%;
+      background: #2c3f4f;
+      transition: background 0.2s;
+    }
+
+    /* acentos dinámicos por tipo */
+    .card[data-metric="agua"]::after { background: #2dd4bf; }
+    .card[data-metric="caudal"]::after { background: #06b6d4; }
+    .card[data-metric="precip"]::after { background: #5fa8d3; }
+    .card[data-metric="vib"]::after { background: #d97706; }
+    .card[data-metric="riesgo"]::after { background: #b91c1c; }
+    .card[data-metric="compuerta"]::after { background: #a1a1aa; }
+
+    .card:hover {
+      border-color: #4a6075;
+      transform: translateY(-2px);
+      box-shadow: 12px 12px 0px rgba(0, 0, 0, 0.3);
+      background: #121624f2;
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 500;
+      font-size: 0.7rem;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: #9eb0c2;
+      margin-bottom: 1.2rem;
+      border-bottom: 1px dashed #2a3348;
+      padding-bottom: 0.5rem;
+    }
+
+    .value {
+      font-family: 'JetBrains Mono', monospace;
+      font-weight: 600;
+      font-size: 2.4rem;
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+      color: #f0f3f8;
+      margin-bottom: 0.25rem;
+    }
+
+    .unit {
+      font-family: 'Inter', sans-serif;
+      font-size: 0.85rem;
+      font-weight: 400;
+      color: #8da0b5;
+      margin-left: 4px;
+    }
+
+    /* ESTADOS DE RIESGO */
+    .risk-NORMAL { color: #2dd4bf; text-shadow: 0 0 3px rgba(45, 212, 191, 0.3); }
+    .risk-BAJO { color: #fbbf24; text-shadow: 0 0 2px rgba(251, 191, 36, 0.3);}
+    .risk-ALTO { color: #f97316; text-shadow: 0 0 3px rgba(249, 115, 22, 0.3);}
+    .risk-EMERGENCIA { color: #ef4444; text-shadow: 0 0 5px rgba(239, 68, 68, 0.4);}
+
+    /* COMPUERTA */
+    .gate-status {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 1rem;
+      background: #0a0c14cc;
+      backdrop-filter: blur(4px);
+      padding: 0.6rem;
+      border-left: 2px solid #2dd4bf;
+    }
+    .gate-led {
+      width: 32px;
+      height: 32px;
+      background: #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: bold;
+      font-size: 1.1rem;
+      transition: all 0.2s;
+    }
+    .gate-led.open {
+      background: #b91c1c;
+      box-shadow: 0 0 10px #b91c1c;
+      color: white;
+    }
+    .gate-led.closed {
+      background: #1e293b;
+      color: #7e8c9e;
+    }
+
+    /* TABLERO DE ESTADO */
+    .status-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.8rem 0;
+      border-bottom: 1px solid #1e2a3a;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.75rem;
+    }
+    .led-group {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+    }
+    .led {
+      width: 12px;
+      height: 12px;
+      background: #334155;
+      border-radius: 0px;
+      transition: all 0.1s;
+    }
+    .led-success {
+      background: #2dd4bf;
+      box-shadow: 0 0 4px #2dd4bf;
+    }
+    .led-warning {
+      background: #fbbf24;
+      box-shadow: 0 0 4px #fbbf24;
+    }
+
+    .chart-box {
+      height: 210px;
+      margin-top: 1rem;
+      filter: contrast(1.05);
+    }
+
+    .span-2 { grid-column: span 2; }
+
+    /* línea de escaneo inferior */
+    .scan-line {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      width: 100%;
+      height: 4px;
+      background: repeating-linear-gradient(90deg, #2dd4bf, #0f172a 20px);
+      z-index: 99;
+      opacity: 0.6;
+    }
+
+    @media (max-width: 1000px) {
+      .grid { grid-template-columns: repeat(2, 1fr); }
+      body { padding: 1rem; }
+    }
+    @media (max-width: 640px) {
+      .grid { grid-template-columns: 1fr; }
+      .span-2 { grid-column: span 1; }
+    }
+  </style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1><i data-lucide="droplets" size="32"></i> HIDRALIA <span style="font-weight: 400; font-size: 0.9rem; color: #88b4b0; letter-spacing: 0;">// AI • IOT RESERVOIR</span></h1>
+    <div class="badge-monitor" id="last-update">⏻ Sincronizando red...</div>
+  </header>
+
+  <div class="grid">
+    <div class="card" data-metric="agua">
+      <div class="card-header"><span>📊 NIVEL EMBALSE</span> <i data-lucide="waves" size="14"></i></div>
+      <div class="value" id="nivel">0.0<span class="unit">cm</span></div>
+      <div style="font-size:0.7rem; color:#7a93aa;">cota actual</div>
+    </div>
+
+    <div class="card" data-metric="caudal">
+      <div class="card-header"><span>🌀 CAUDAL</span> <i data-lucide="activity" size="14"></i></div>
+      <div class="value" id="caudal">0.0<span class="unit">L/m</span></div>
+    </div>
+
+    <div class="card" data-metric="precip">
+      <div class="card-header"><span>🌧 PRECIPITACIÓN</span> <i data-lucide="cloud-rain" size="14"></i></div>
+      <div class="value" id="precipitacion">0.0<span class="unit">mm</span></div>
+    </div>
+
+    <div class="card" data-metric="vib">
+      <div class="card-header"><span>⚡ VIBRACIÓN ESTRUCTURAL</span> <i data-lucide="zap" size="14"></i></div>
+      <div class="value" id="vibraciones">0.00<span class="unit">g</span></div>
+    </div>
+
+    <div class="card" data-metric="riesgo">
+      <div class="card-header"><span>⚠ ESCALA DE RIESGO</span> <i data-lucide="alert-triangle" size="14"></i></div>
+      <div class="value" id="riesgo" style="font-size: 2rem;">---</div>
+      <p id="msg-riesgo" style="font-size: 0.7rem; font-family: monospace; margin-top: 6px; color:#9bb2c7;">análisis hidrológico</p>
+    </div>
+
+    <div class="card" data-metric="compuerta">
+      <div class="card-header"><span>🚪 COMPUERTA HIDRÁULICA</span> <i data-lucide="door-open" size="14"></i></div>
+      <div class="value" id="compuerta" style="font-size: 1.8rem;">---</div>
+      <div class="gate-status">
+        <span style="font-size:0.7rem;">ESTADO ACTUADOR</span>
+        <div id="gate-led-icon" class="gate-led closed">⛌</div>
+      </div>
+    </div>
+
+    <div class="card span-2">
+      <div class="card-header"><span>🖥 DIAGNÓSTICO DE INFRAESTRUCTURA</span> <i data-lucide="settings" size="14"></i></div>
+      <div class="status-row">
+        <span>POWER (AC) / BACKUP</span>
+        <div class="led-group"><div class="led led-success"></div> <small>ESTABLE</small></div>
+      </div>
+      <div class="status-row">
+        <span>ENLACE TELEMÉTRICO</span>
+        <div class="led-group"><div id="led-wifi" class="led led-success"></div> <small>LTE-M</small></div>
+      </div>
+      <div class="status-row">
+        <span>MQTT / EDGE AI</span>
+        <div class="led-group"><div id="led-sending" class="led led-warning"></div> <small>INFERENCIA ACTIVA</small></div>
+      </div>
+    </div>
+
+    <div class="card span-2">
+      <div class="card-header"><span>📈 REGISTRO DE NIVEL (Últimos 60s)</span> <i data-lucide="trending-up" size="14"></i></div>
+      <div class="chart-box">
+        <canvas id="chartNivel"></canvas>
+      </div>
+    </div>
+
+    <div class="card span-2">
+      <div class="card-header"><span>📉 ESPECTRO DE VIBRACIONES</span> <i data-lucide="activity" size="14"></i></div>
+      <div class="chart-box">
+        <canvas id="chartVibraciones"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="scan-line"></div>
+
+<script>
+    lucide.createIcons();
+
+    let historialNivel = [28, 32, 38, 41, 44, 47];
+    let historialVibraciones = [0.75, 1.05, 1.28, 1.52, 1.68, 1.33];
+
+    const chartOptions = {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false }, tooltip: { mode: 'index', intersect: false, backgroundColor: '#11131e', titleColor: '#d1dbe8', bodyColor: '#8ba3b5', borderColor: '#2dd4bf', borderWidth: 1 } },
+      scales: {
+        y: { grid: { color: '#2a3348', lineWidth: 0.6 }, ticks: { color: '#7e8e9f', font: { family: 'JetBrains Mono', size: 10 } }, border: { dash: [2,2] } },
+        x: { grid: { display: false }, ticks: { color: '#7e8e9f', font: { family: 'JetBrains Mono', size: 9 } } }
+      },
+      elements: { line: { tension: 0.3, borderWidth: 2.5, fill: true }, point: { radius: 0, hoverRadius: 4 } }
+    };
+
+    const chartNivel = new Chart(document.getElementById('chartNivel'), {
+      type: 'line',
+      data: { 
+        labels: ['-60s', '-50s', '-40s', '-30s', '-20s', '-10s'], 
+        datasets: [{ data: historialNivel, borderColor: '#2dd4bf', backgroundColor: 'rgba(45, 212, 191, 0.1)', borderWidth: 2.5 }] 
+      },
+      options: chartOptions
+    });
+
+    const chartVibraciones = new Chart(document.getElementById('chartVibraciones'), {
+      type: 'line',
+      data: { 
+        labels: ['-60s', '-50s', '-40s', '-30s', '-20s', '-10s'], 
+        datasets: [{ data: historialVibraciones, borderColor: '#f59e0b', backgroundColor: 'rgba(245, 158, 11, 0.08)', borderWidth: 2.5 }] 
+      },
+      options: chartOptions
+    });
+
+    function actualizarDashboard() {
+      const v = {
+        nivel: Math.random() * 85 + 8,
+        caudal: Math.random() * 24 + 2,
+        precip: Math.random() * 18 + 0.2,
+        vibr: Math.random() * 2.1 + 0.2,
+      };
+
+      document.getElementById('nivel').innerHTML = `${v.nivel.toFixed(1)}<span class="unit">cm</span>`;
+      document.getElementById('caudal').innerHTML = `${v.caudal.toFixed(1)}<span class="unit">L/m</span>`;
+      document.getElementById('precipitacion').innerHTML = `${v.precip.toFixed(1)}<span class="unit">mm</span>`;
+      document.getElementById('vibraciones').innerHTML = `${v.vibr.toFixed(2)}<span class="unit">g</span>`;
+
+      let estado = "NORMAL";
+      if (v.nivel > 68) estado = "EMERGENCIA";
+      else if (v.nivel > 52) estado = "ALTO";
+      else if (v.nivel > 32) estado = "BAJO";
+      
+      const riesgoEl = document.getElementById('riesgo');
+      riesgoEl.textContent = estado;
+      riesgoEl.className = `value risk-${estado}`;
+      document.getElementById('msg-riesgo').innerHTML = estado === "EMERGENCIA" ? "⚠️ Protocolo de desfogue activo" : (estado === "ALTO" ? "Monitoreo intensivo de presa" : "Operación hidrológica normal");
+
+      const compuerta = (v.nivel > 55 || v.vibr > 1.7) ? "ABIERTA" : "CERRADA";
+      document.getElementById('compuerta').textContent = compuerta;
+      const gateIcon = document.getElementById('gate-led-icon');
+      if (compuerta === "ABIERTA") {
+        gateIcon.className = "gate-led open";
+        gateIcon.innerHTML = "▼";
+        gateIcon.style.fontSize = "1.3rem";
+      } else {
+        gateIcon.className = "gate-led closed";
+        gateIcon.innerHTML = "▬";
+      }
+
+      historialNivel.push(v.nivel); historialNivel.shift();
+      historialVibraciones.push(v.vibr); historialVibraciones.shift();
+      chartNivel.update();
+      chartVibraciones.update();
+
+      const now = new Date();
+      document.getElementById('last-update').innerHTML = `⌲ ÚLTIMA TELEMETRÍA: ${now.toLocaleTimeString()}`;
+    }
+
+    setInterval(actualizarDashboard, 4200);
+    actualizarDashboard();
+
+    setInterval(() => {
+      const led = document.getElementById('led-sending');
+      if(led) led.style.opacity = led.style.opacity === "0.4" ? "1" : "0.4";
+    }, 800);
+  </script>
+</body>
+</html>

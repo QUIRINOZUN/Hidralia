@@ -1,0 +1,228 @@
+Informe de Estado del Proyecto HIDRALIA - Sistema de Monitoreo de Presas
+
+Fecha: [Fecha actual]
+Versión: 2.0
+Autor: Análisis técnico del proyecto
+
+
+1. Resumen Ejecutivo
+
+El proyecto HIDRALIA consiste en un sistema IoT para la monitorización en tiempo real de variables críticas en una presa o embalse (nivel de agua, caudal, precipitación y vibraciones). Actualmente, el sistema se encuentra en una fase funcional parcial: los sensores conectados a una ESP32 recopilan datos, los procesan localmente, determinan un nivel de riesgo, activan actuadores (servo para compuerta, zumbador) y envían la información a una API REST que los almacena en Firebase Firestore. Sin embargo, solo se está utilizando la colección DatosSensores, quedando sin implementar las colecciones Dispositivos, Predicciones, Alertas y Usuarios definidas en el modelo de datos original.
+
+
+2. Arquitectura del Sistema
+
+2.1 Diagrama de flujo actual
+
+Sensores → ESP32 → Wi-Fi → API (Express) → Firebase Firestore (solo DatosSensores)
+                ↓
+        OLEDs, LEDs, Servo, Buzzer
+
+2.2 Componentes implementados
+
+| Capa          | Tecnología                     | Estado               |
+|---------------|--------------------------------|----------------------|
+| Hardware      | ESP32 + sensores               | ✅ Funcional         |
+| Firmware      | Arduino/C++ en ESP32           | ✅ Funcional         |
+| Backend API   | Node.js + Express              | ✅ Funcional (parcial)|
+| Base de datos | Firebase Firestore             | ✅ Solo col. DatosSensores |
+| Visualización | OLEDs locales                  | ✅ Funcional         |
+
+2.3 Componentes pendientes
+
+- ❌ Autenticación y gestión de usuarios (tabla Usuarios)
+- ❌ Registro de dispositivos (tabla Dispositivos)
+- ❌ Generación y almacenamiento de predicciones de riesgo (tabla Predicciones)
+- ❌ Sistema de alertas persistente (tabla Alertas)
+- ❌ Panel web o dashboard para visualización histórica y en tiempo real
+- ❌ Mecanismo de machine learning para predicciones (el modelo usado en código es solo heurístico)
+
+
+3. Descripción Detallada de los Componentes
+
+3.1 Hardware y Sensores (ESP32)
+
+El firmware implementa las siguientes lecturas:
+
+| Variable      | Sensor                   | Fórmula/Procesamiento                          | Unidad   |
+|---------------|--------------------------|------------------------------------------------|----------|
+| Nivel de agua | HC-SR04 (ultrasonido)    | ALTURA_TOTAL_TOPPER - distancia (promedio 5) | cm       |
+| Caudal        | Sensor de flujo (pulsos) | (pulsos / 7.5) * 60                           | L/min    |
+| Precipitación | Pluviómetro de balancín  | tips * 0.5 * 60                               | mm/h     |
+| Vibraciones   | MPU6050 (acelerómetro)   | Filtro paso bajo: 0.7*anterior + 0.3*raw      | g        |
+
+Actuadores y salidas:
+- Servomotor (compuerta) se abre en estado EMERGENCIA (ángulo 90°).
+- Buzzer activo en emergencia (tono 2000 Hz, 500 ms).
+- LEDs indicadores: POWER, WIFI, SENDING, COMPUERTA.
+- Dos pantallas OLED SSD1306 (información de sensores y estado).
+
+Evaluación de riesgo (heurística local):
+
+| Estado           | Nivel agua (cm) | Vibraciones (g) | Lluvia (mm/h) |
+|------------------|----------------|----------------|---------------|
+| NORMAL           | < 3            | < 0.25         | < 5           |
+| RIESGO BAJO      | ≥ 3            | ≥ 0.25         | ≥ 5           |
+| RIESGO CRITICO   | ≥ 6            | ≥ 0.45         | ≥ 12          |
+| EMERGENCIA       | ≥ 9            | ≥ 0.70         | ≥ 25          |
+
+Nota: La lógica es OR: basta con que una variable supere el umbral para cambiar el estado.
+
+3.2 Firmware (código ESP32)
+
+Puntos clave del código h7.txt:
+- Conexión WiFi a red QUIRIRED.
+- Envío POST a http://192.168.1.66:5000/insertar cada 8 segundos.
+- Datos enviados en JSON:
+{
+  "nivel_agua": float,
+  "caudal": float,
+  "precipitacion": float,
+  "vibraciones": float,
+  "estado_riesgo": string,
+  "compuerta_abierta": bool,
+  "nombre": "HIDRALIA",
+  "dispositivo_id": "device1"
+}
+- Uso de interrupciones para caudal y lluvia.
+- Filtro de vibraciones para estabilidad.
+- Control local de compuerta y alarmas basado en riesgo.
+
+Posibles mejoras identificadas en el código:
+- El cálculo de caudal asume factor 7.5 (debe calibrarse según sensor real).
+- Precipitación: asume 0.5 mm por tip (depende del pluviómetro).
+- Dirección del servidor hardcodeada (192.168.1.66:5000). Sería mejor usar configuración dinámica o mDNS.
+- No hay reconexión WiFi automática robusta (solo intenta al inicio).
+
+3.3 Servidor API (Node.js + Express)
+
+Archivo server.js: Implementa las siguientes rutas:
+
+| Método | Ruta       | Función                                           | Estado          |
+|--------|------------|---------------------------------------------------|-----------------|
+| POST   | /insertar  | Guarda en Firestore colección DatosSensores      | ✅              |
+| GET    | /datos     | Devuelve todos los documentos ordenados          | ✅              |
+| GET    | /ultimo    | Devuelve la última lectura                       | ✅              |
+| GET    | /grafica   | Devuelve las últimas 10 lecturas                 | ✅              |
+| POST   | /alerta    | Guarda en colección Alertas (nunca llamado desde ESP32) | ❌ Sin uso |
+
+Características:
+- Usa firebase-admin con credenciales desde serviceAccountKey.json.
+- Convierte timestamps a hora local de Ciudad de México (America/Mexico_City).
+- Puerto por defecto 5000.
+
+Limitaciones detectadas:
+- La ESP32 no llama a /alerta, por lo que las alertas no se persisten en Firestore.
+- No se valida el dispositivo_id contra una tabla Dispositivos.
+- No se almacena información del dispositivo (ubicación, nombre, estado, última conexión).
+- No hay generación de predicciones (tabla Predicciones).
+
+3.4 Base de datos (Firebase Firestore)
+
+Modelo definido (imagen.png) vs. implementación real:
+
+| Tabla (colección) | ¿Implementada? | Observaciones |
+|-------------------|----------------|----------------|
+| Usuarios          | ❌             | Sin estructura, autenticación ni roles. |
+| Dispositivos      | ❌             | La ESP32 envía dispositivo_id: "device1" pero no hay registro del dispositivo. |
+| DatosSensores     | ✅             | Se guardan todos los campos que envía la ESP32 más timestamp generado por el servidor. |
+| Predicciones      | ❌             | No se genera ni almacena ninguna predicción. |
+| Alertas           | ❌             | Aunque existe la ruta /alerta, nunca se invoca. |
+
+Estructura real de DatosSensores (ejemplo):
+{
+  "nivel_agua": 2.3,
+  "caudal": 15.2,
+  "precipitacion": 0.0,
+  "vibraciones": 0.12,
+  "nombre": "HIDRALIA",
+  "timestamp": "2025-03-25T18:30:00.000Z",
+  "dispositivo_id": "device1"
+}
+
+Falta el campo created_at (aunque el modelo original lo pide). El servidor no lo añade explícitamente; Firestore lo genera automáticamente como _createTime pero no se expone en las respuestas.
+
+
+4. Funcionalidades Actuales vs. Requeridas
+
+4.1 Lo que sí funciona
+- ✅ Captura de datos de sensores en la ESP32.
+- ✅ Cálculo de nivel, caudal, lluvia y vibraciones.
+- ✅ Evaluación local de riesgo y control de compuerta/buzzer.
+- ✅ Visualización en dos OLEDs.
+- ✅ Envío periódico a la API.
+- ✅ Almacenamiento en Firestore (DatosSensores).
+- ✅ Consulta de datos históricos mediante API REST.
+
+4.2 Lo que falta para completar el modelo original
+- ❌ Gestión de usuarios (login, roles: administrador, operador, etc.).
+- ❌ Registro de dispositivos (cada ESP32 debe estar registrado con ubicación, estado, última conexión).
+- ❌ Predicciones de riesgo (usando machine learning o modelo estadístico). El campo prediccion_riesgo y modelo_usado no existen en la implementación actual.
+- ❌ Alertas persistentes (el sistema solo activa buzzer local, pero no guarda alertas en Firestore ni las envía a usuarios).
+- ❌ Asociación alerta → predicción (relación prediccion_id).
+- ❌ Almacenamiento de datos de entrada del modelo (datos_entrada como JSON).
+- ❌ Dashboard web para monitoreo remoto.
+
+4.3 Inconsistencias detectadas
+- El firmware envía estado_riesgo y compuerta_abierta, pero estos campos no están en el modelo DatosSensores original (que solo incluye nivel_agua, precipitacion, caudal, vibraciones). Sería recomendable añadirlos o crear una tabla separada de eventos.
+- El servidor no registra created_at (timestamp local del servidor) como pide el modelo.
+- La ESP32 envía nombre: "HIDRALIA" pero el modelo de DatosSensores no contempla ese campo.
+
+
+5. Riesgos y Deuda Técnica
+
+| Riesgo                                      | Impacto | Mitigación sugerida                                      |
+|---------------------------------------------|---------|----------------------------------------------------------|
+| Pérdida de datos si falla WiFi              | Alto    | Implementar almacenamiento local en SPIFFS y sincronización diferida. |
+| Sin autenticación en API                    | Alto    | Añadir middleware de autenticación (API key o JWT).      |
+| Calibración incorrecta de caudal/lluvia     | Medio   | Documentar factores y permitir calibración remota.       |
+| Sin monitoreo de salud del dispositivo      | Medio   | Usar tabla Dispositivos para registrar latidos (heartbeat). |
+| Código hardcodeado (SSID, IP)               | Bajo    | Usar WiFi Manager o almacenar en EEPROM.                 |
+| No se guardan alertas                       | Alto    | Modificar firmware para llamar a /alerta cuando el riesgo cambie. |
+
+
+6. Recomendaciones para la Siguiente Fase
+
+6.1 Corto plazo (esencial para completar el modelo)
+1. Implementar la tabla Dispositivos:
+   - Al iniciar, la ESP32 debería registrarse (POST /registrar) con su ID, nombre, ubicación.
+   - Actualizar ultima_conexion en cada envío de datos.
+2. Persistir alertas:
+   - Modificar el firmware para que, cuando estadoRiesgo cambie, envíe un POST a /alerta con el mensaje y nivel.
+   - Almacenar en Firestore colección Alertas.
+3. Añadir created_at en servidor al guardar datos y alertas.
+
+6.2 Mediano plazo (predicciones y valor añadido)
+4. Implementar sistema de predicciones:
+   - Crear un servicio (puede ser una función Cloud de Firebase o un script Python) que lea los últimos DatosSensores, aplique un modelo (ej. ARIMA, LSTM o reglas difusas) y guarde en Predicciones.
+   - La predicción debe incluir prediccion_riesgo, modelo_usado, datos_entrada, precision.
+5. Vincular alertas a predicciones:
+   - Cuando se genere una predicción de riesgo alto, crear automáticamente una alerta.
+6. Desarrollar un dashboard web:
+   - Usar React + Firebase SDK o simplemente HTML/JS que consuma las API /datos, /ultimo, /grafica.
+   - Mostrar gráficas (Chart.js) de nivel, caudal, lluvia, vibraciones.
+   - Tabla de alertas históricas.
+
+6.3 Largo plazo (escalabilidad)
+7. Autenticación de usuarios:
+   - Implementar Firebase Authentication (correo/contraseña o Google).
+   - Crear colección Usuarios sincronizada con UID.
+   - Roles: admin (ver todo, gestionar dispositivos), operador (solo ver).
+8. Seguridad en API:
+   - Proteger rutas con middleware que verifique token de Firebase Auth.
+9. Mecanismo de reconexión WiFi robusto en la ESP32 (usar WiFi.reconnect() o WiFiManager).
+
+
+7. Conclusión
+
+El proyecto HIDRALIA cuenta con una base sólida de hardware y firmware funcional, capaz de adquirir datos ambientales, procesarlos localmente y enviarlos a la nube. El principal déficit actual es la falta de implementación de las colecciones complementarias (Dispositivos, Predicciones, Alertas, Usuarios), lo que limita la trazabilidad, la capacidad predictiva y la gestión integral del sistema. Asimismo, no existe una interfaz de usuario web para visualización remota.
+
+Se recomienda priorizar la persistencia de alertas y el registro de dispositivos como pasos inmediatos para cumplir con el modelo de datos original, y posteriormente desarrollar el módulo de predicciones y el dashboard. Con estas adiciones, el sistema estará en condiciones de ser desplegado como una solución completa de monitoreo de presas con alertas tempranas.
+
+---
+
+Aprobado por:
+[Nombre del responsable técnico]
+
+Próxima revisión:
+[Fecha sugerida tras implementar hitos críticos]

@@ -1,0 +1,180 @@
+================================================================================
+DOCUMENTACIÓN TÉCNICA DEL PROYECTO HIDRALIA - SISTEMA DE MONITOREO DE PRESAS
+================================================================================
+Versión: 1.0
+Estado: Análisis Técnico Completo
+
+1. RESUMEN GENERAL DEL PROYECTO
+--------------------------------------------------------------------------------
+HIDRALIA es una solución IoT (Internet of Things) diseñada para la monitorización 
+crítica de infraestructuras hidráulicas (presas y embalses). El sistema permite 
+la medición en tiempo real de variables ambientales y estructurales para 
+determinar niveles de riesgo, activar protocolos de seguridad locales (apertura 
+de compuertas, alarmas sonoras) y centralizar la información en la nube para 
+su posterior análisis.
+
+2. ARQUITECTURA DEL SISTEMA
+--------------------------------------------------------------------------------
+El sistema utiliza una arquitectura de tres capas:
+
+A. Capa de Percepción (Edge Computing):
+   - Basada en el microcontrolador ESP32.
+   - Recopila datos de sensores, realiza procesamiento local de riesgos y control 
+     de actuadores en tiempo real.
+
+B. Capa de Comunicación:
+   - Dual: Implementa tanto HTTP REST (en versiones iniciales) como MQTT Seguro 
+     (MQTTS/TLS) para la transmisión de datos.
+
+C. Capa de Aplicación y Datos (Backend/Cloud):
+   - Servidor Node.js con Express.
+   - Broker MQTT (Mosquitto) configurado con SSL/TLS.
+   - Base de Datos NoSQL (Firebase Firestore).
+
+3. TECNOLOGÍAS UTILIZADAS
+--------------------------------------------------------------------------------
+- Firmware: C++ (Entorno Arduino/ESP32).
+- Backend: Node.js, Express.js.
+- Protocolos: MQTT (con certificados OpenSSL), HTTP.
+- Base de Datos: Firebase Firestore (Firebase Admin SDK).
+- Seguridad: TLS/SSL para MQTT, dotenv para gestión de variables.
+- Hardware Relevante: ESP32, MPU6050 (Acelerómetro), HC-SR04 (Ultrasonido), 
+  Sensor de flujo, Pluviómetro, Servomotores y pantallas OLED SSD1306.
+
+4. ESTRUCTURA DE CARPETAS Y ARCHIVOS CLAVE
+--------------------------------------------------------------------------------
+c:\HIDRALIA\
+├── coxe ino.txt            # Firmware versión HTTP (Base).
+├── h7.txt                  # Firmware versión MQTT Seguro (Actual/Avanzado).
+├── server.js               # Servidor principal (Node.js + MQTT + Express).
+├── firebaseAdminConfig.js  # Configuración y conexión al SDK de Firebase.
+├── .env                    # Variables de entorno (Puerto, IPs).
+├── serviceAccountKey.json  # Credenciales privadas de Firebase (No incluido).
+├── estado actual del proyecto.txt # Informe de avance y requisitos.
+└── node_modules/           # Dependencias del backend.
+
+5. EXPLICACIÓN DE MÓDULOS Y COMPONENTES
+--------------------------------------------------------------------------------
+- Firmware (h7.txt): 
+  Implementa una lógica de interrupciones para los sensores de flujo y lluvia. 
+  Realiza un promedio de lecturas para el nivel de agua. Evalúa heurísticamente 
+  el riesgo comparando las lecturas contra umbrales predefinidos.
+  
+- Servidor (server.js): 
+  Actúa como puente (Gateway). Se conecta al broker MQTT mediante TLS, escucha 
+  mensajes en el tópico 'hidralia/device1', los deserializa y los inyecta en 
+  Firestore de forma asíncrona.
+
+- Gestión de Riesgos (Lógica local):
+  El sistema clasifica el estado en: NORMAL, RIESGO BAJO, RIESGO CRÍTICO y EMERGENCIA.
+  En estado de EMERGENCIA, el ESP32 activa automáticamente el servomotor de la 
+  compuerta (90°) y el buzzer sin depender de la conectividad a la nube.
+
+6. FLUJO COMPLETO DEL SISTEMA (DATA FLOW)
+--------------------------------------------------------------------------------
+1. Captura: Los sensores envían señales al ESP32.
+2. Procesamiento Local: El ESP32 calcula valores físicos (L/min, mm/h, g).
+3. Acción Inmediata: Si hay riesgo, se acciona la compuerta y el buzzer.
+4. Empaquetado: Se crea un objeto JSON con todas las métricas.
+5. Transmisión: El ESP32 publica el JSON vía MQTT al broker Mosquitto (Puerto 8883).
+6. Recepción: 'server.js' detecta el mensaje MQTT.
+7. Persistencia: El servidor añade un timestamp y guarda en la colección 
+   'DatosSensores' de Firebase Firestore.
+8. Visualización: El estado se actualiza en las dos pantallas OLED locales.
+
+7. CÓMO SE EJECUTA E INSTALACIÓN
+--------------------------------------------------------------------------------
+Requisitos previos: Node.js instalado, Broker Mosquitto configurado, certificados 
+SSL generados, cuenta de Firebase con Firestore activo.
+
+Paso 1: Configuración del Backend
+   1. Situarse en 'c:\HIDRALIA'.
+   2. Instalar dependencias: `npm install express mqtt firebase-admin dotenv cors`.
+   3. Configurar el archivo '.env' con la IP del servidor y puerto.
+   4. Asegurar que 'serviceAccountKey.json' esté en la raíz.
+
+Paso 2: Inicio del Servidor
+   1. Ejecutar: `node server.js`.
+   2. Ver el mensaje: "MQTT SEGURO CONECTADO" y "Servidor en http://localhost:5000".
+
+Paso 3: Carga del Firmware (ESP32)
+   1. Abrir 'h7.txt' en Arduino IDE.
+   2. Configurar SSID, Password y la IP del servidor MQTT.
+   3. Compilar y subir a la placa ESP32.
+
+8. FUNCIONAMIENTO DE LA BASE DE DATOS
+--------------------------------------------------------------------------------
+Utiliza Firebase Firestore (NoSQL). 
+Colección principal actual: 'DatosSensores'.
+Estructura de documento:
+{
+  "nivel_agua": float,
+  "caudal": float,
+  "precipitacion": float,
+  "vibraciones": float,
+  "estado_riesgo": string,
+  "compuerta_abierta": boolean,
+  "nombre": "HIDRALIA",
+  "dispositivo_id": "device1",
+  "timestamp": "ISO-8601 String"
+}
+
+9. DEPENDENCIAS IMPORTANTES
+--------------------------------------------------------------------------------
+Backend:
+- `mqtt`: Cliente para comunicación con el broker.
+- `firebase-admin`: SDK oficial para interactuar con Firestore.
+- `express`: Framework web para la API.
+- `fs`: Para lectura de certificados ca.crt.
+
+Firmware ESP32:
+- `PubSubClient`: Cliente MQTT.
+- `ArduinoJson`: Serialización de datos.
+- `U8g2lib`: Control de pantallas OLED.
+- `MPU6050`: Driver del acelerómetro/giroscopio.
+- `NewPing`: Gestión del sensor ultrasónico.
+
+10. POSIBLES PROBLEMAS COMUNES
+--------------------------------------------------------------------------------
+1. Error de Certificados (MQTT): Si el cliente no se conecta, verificar la ruta 
+   de `ca.crt` en 'server.js' y que `rejectUnauthorized` sea coherente con 
+   los certificados generados.
+2. Conectividad WiFi: El ESP32 requiere una red estable de 2.4GHz. 
+3. IP Hardcoded: La IP del servidor en el firmware debe coincidir con la IP 
+   local de la máquina donde corre 'server.js'.
+
+11. RECOMENDACIONES PARA ENTENDER EL CÓDIGO
+--------------------------------------------------------------------------------
+- Revisar 'evaluarRiesgo()' en el firmware: Es el corazón de la lógica de 
+  seguridad del sistema.
+- 'server.js' (Evento message): Aquí es donde se define qué datos se guardan 
+  finalmente en la base de datos.
+- El proyecto está en transición: Notará que 'coxe ino.txt' usa HTTP mientras 
+  que 'h7.txt' usa MQTT; el sistema actual prefiere el flujo MQTT por seguridad 
+  y eficiencia.
+
+12. EJEMPLOS CONCRETOS EN EL CÓDIGO
+--------------------------------------------------------------------------------
+Ejemplo de lógica de riesgo (Firmware):
+```cpp
+if (nivel_agua >= 9 || vibraciones >= 0.7 || precipitacion >= 25) 
+    estadoRiesgo = "EMERGENCIA";
+```
+
+Ejemplo de conexión segura (Backend):
+```javascript
+mqttClient = mqtt.connect(MQTT_CONFIG.host, {
+  ca: fs.readFileSync(MQTT_CONFIG.caPath),
+  rejectUnauthorized: true
+});
+```
+
+Ejemplo de guardado en DB:
+```javascript
+const docRef = await db.collection("DatosSensores").add(newData);
+```
+
+---
+Documentación generada automáticamente para HIDRALIA.
+Fin del archivo.
+================================================================================
